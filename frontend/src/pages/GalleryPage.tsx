@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ExternalLink, Image as ImageIcon, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ExternalLink, Image as ImageIcon, Images, RefreshCw, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { PageHeader } from '@/components/drive/PageHeader'
+import { useI18n } from '@/lib/i18n'
 import { apiFetch, formatBytes, formatDate } from '@/lib/api'
 
 type GalleryItem = {
@@ -19,10 +20,12 @@ type GalleryItem = {
 // Thumbnails come from Google's CDN (thumbnailLink), so the browser talks to Google directly:
 // PanDrive's bandwidth stays near zero. onError falls back to an icon tile.
 export function GalleryPage() {
+  const { t } = useI18n()
   const [items, setItems] = useState<GalleryItem[]>([])
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [failed, setFailed] = useState<Record<string, boolean>>({})
+  const [filter, setFilter] = useState<'all' | 'video' | 'image'>('all')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -42,6 +45,12 @@ export function GalleryPage() {
   }, [load])
 
   const isVideo = (mime: string) => mime.startsWith('video/')
+  const visibleItems = useMemo(() => items.filter((item) => {
+    if (filter === 'video') return isVideo(item.mimeType)
+    if (filter === 'image') return item.mimeType.startsWith('image/')
+    return true
+  }), [filter, items])
+
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
@@ -56,20 +65,40 @@ export function GalleryPage() {
         }
       />
 
+      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label={t('Filter gallery by media type')}>
+        {([
+          { id: 'all', label: t('All media'), count: items.length, icon: Images },
+          { id: 'image', label: t('Images'), count: items.filter((item) => item.mimeType.startsWith('image/')).length, icon: ImageIcon },
+          { id: 'video', label: t('Videos'), count: items.filter((item) => isVideo(item.mimeType)).length, icon: Video },
+        ] as const).map(({ id, label, count, icon: Icon }) => (
+          <Button
+            key={id}
+            type="button"
+            variant={filter === id ? 'soft' : 'outline'}
+            size="sm"
+            aria-pressed={filter === id}
+            onClick={() => setFilter(id)}
+          >
+            <Icon className="h-4 w-4" />
+            {label} <span className="text-slate-500">{count}</span>
+          </Button>
+        ))}
+      </div>
+
       {message ? (
         <Card className="mb-4 border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">{message}</Card>
       ) : null}
 
-      {!loading && items.length === 0 ? (
+      {!loading && visibleItems.length === 0 ? (
         <Card className="grid place-items-center gap-2 p-12 text-center">
           <ImageIcon className="h-10 w-10 text-slate-300" />
-          <p className="text-sm font-semibold text-slate-500">Belum ada image/video.</p>
-          <p className="text-xs text-slate-400">Sync akun Drive dulu, atau upload media.</p>
+          <p className="text-sm font-semibold text-slate-500">{t(filter === 'all' ? 'No media yet.' : filter === 'video' ? 'No videos found.' : 'No images found.')}</p>
+          <p className="text-xs text-slate-400">{t('Sync a Drive account first, or upload media.')}</p>
         </Card>
       ) : null}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        {items.map((item) => (
+        {visibleItems.map((item) => (
           <Card key={item.id} className="group overflow-hidden p-0">
             <div className="relative aspect-square bg-slate-100 dark:bg-slate-800">
               {failed[item.id] || !item.thumbnailUrl ? (
