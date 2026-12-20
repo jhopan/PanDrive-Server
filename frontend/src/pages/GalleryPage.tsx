@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ExternalLink, Image as ImageIcon, Images, RefreshCw, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -26,30 +26,31 @@ export function GalleryPage() {
   const [message, setMessage] = useState('')
   const [failed, setFailed] = useState<Record<string, boolean>>({})
   const [filter, setFilter] = useState<'all' | 'video' | 'image'>('all')
+  const [total, setTotal] = useState(0)
+  const [counts, setCounts] = useState({ all: 0, images: 0, videos: 0 })
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await apiFetch<{ items: GalleryItem[]; total: number }>('/gallery')
+      const type = filter === 'all' ? '' : `?type=${filter}`
+      const data = await apiFetch<{ items: GalleryItem[]; total: number; counts: { all: number; images: number; videos: number } }>(`/gallery${type}`)
       setItems(data.items)
+      setTotal(data.total)
+      setCounts(data.counts)
       setMessage('')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Failed to load gallery')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [filter])
 
   useEffect(() => {
     load().catch(() => undefined)
   }, [load])
 
   const isVideo = (mime: string) => mime.startsWith('video/')
-  const visibleItems = useMemo(() => items.filter((item) => {
-    if (filter === 'video') return isVideo(item.mimeType)
-    if (filter === 'image') return item.mimeType.startsWith('image/')
-    return true
-  }), [filter, items])
+  const visibleItems = items
 
 
   return (
@@ -67,9 +68,9 @@ export function GalleryPage() {
 
       <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label={t('Filter gallery by media type')}>
         {([
-          { id: 'all', label: t('All media'), count: items.length, icon: Images },
-          { id: 'image', label: t('Images'), count: items.filter((item) => item.mimeType.startsWith('image/')).length, icon: ImageIcon },
-          { id: 'video', label: t('Videos'), count: items.filter((item) => isVideo(item.mimeType)).length, icon: Video },
+          { id: 'all', label: t('All media'), count: counts.all, icon: Images },
+          { id: 'image', label: t('Images'), count: counts.images, icon: ImageIcon },
+          { id: 'video', label: t('Videos'), count: counts.videos, icon: Video },
         ] as const).map(({ id, label, count, icon: Icon }) => (
           <Button
             key={id}
@@ -89,13 +90,14 @@ export function GalleryPage() {
         <Card className="mb-4 border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">{message}</Card>
       ) : null}
 
-      {!loading && visibleItems.length === 0 ? (
+      {!loading && total === 0 ? (
         <Card className="grid place-items-center gap-2 p-12 text-center">
           <ImageIcon className="h-10 w-10 text-slate-300" />
           <p className="text-sm font-semibold text-slate-500">{t(filter === 'all' ? 'No media yet.' : filter === 'video' ? 'No videos found.' : 'No images found.')}</p>
           <p className="text-xs text-slate-400">{t('Sync a Drive account first, or upload media.')}</p>
         </Card>
       ) : null}
+      {total > visibleItems.length ? <p className="mb-3 text-xs text-slate-500">{t('Showing')} {visibleItems.length} {t('of')} {total} {t('media items.')}</p> : null}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         {visibleItems.map((item) => (

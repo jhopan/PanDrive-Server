@@ -162,3 +162,49 @@ func TestGalleryFolderSizesExpiryAndNotify(t *testing.T) {
 	// notify() with a topic set must not panic and must not block (fire-and-forget).
 	app.notify(user.ID, "t", "m", "tag", "default")
 }
+func TestGalleryVideoFilterAppliesBeforeLimit(t *testing.T) {
+	app := newTestApp(t)
+	token, user := registerAndLogin(t, app, "gallery-filter@example.test")
+	_, err := app.DB.Exec(`INSERT INTO connected_accounts (id,user_id,provider,provider_account_id,email,status) VALUES (?,?,?,?,?,'connected')`, "gallery-filter-account", user.ID, "google_drive", "gallery-filter-provider", "gallery-filter@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 500 {
+		_, err := app.DB.Exec(`INSERT INTO files (id,user_id,connected_account_id,provider,provider_file_id,name,mime_type,size_bytes,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`, randomID(), user.ID, "gallery-filter-account", "google_drive", randomID(), "image.jpg", "image/jpeg", 1, "2026-12-20T00:00:00Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = app.DB.Exec(`INSERT INTO files (id,user_id,connected_account_id,provider,provider_file_id,name,mime_type,size_bytes,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`, randomID(), user.ID, "gallery-filter-account", "google_drive", "gallery-hidden-video", "hidden.mp4", "video/mp4", 1930000000, "2026-12-19T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/gallery?type=video", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	app.Router().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("gallery = %d: %s", w.Code, w.Body.String())
+	}
+	var gallery struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+		Total  int `json:"total"`
+		Counts struct {
+			All    int `json:"all"`
+			Images int `json:"images"`
+			Videos int `json:"videos"`
+		} `json:"counts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &gallery); err != nil {
+		t.Fatal(err)
+	}
+	if gallery.Total != 1 || len(gallery.Items) != 1 || gallery.Items[0].Name != "hidden.mp4" {
+		t.Fatalf("video filter = total %d, item count %d; want hidden.mp4", gallery.Total, len(gallery.Items))
+	}
+	if gallery.Counts.All != 501 || gallery.Counts.Images != 500 || gallery.Counts.Videos != 1 {
+		t.Fatalf("counts = %+v; want all=501 images=500 videos=1", gallery.Counts)
+	}
+}

@@ -1845,15 +1845,31 @@ func (a *App) listFiles(w http.ResponseWriter, r *http.Request) {
 // thumbnails straight from Google's CDN, so PanDrive's bandwidth stays near zero.
 func (a *App) listGallery(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value(userKey).(authUser)
-	query := `SELECT f.id,f.name,f.mime_type,f.size_bytes,COALESCE(f.thumbnail_link,''),f.updated_at,c.id,c.email,COALESCE(f.folder_id,''),COALESCE(d.name,'')
-		FROM files f LEFT JOIN connected_accounts c ON c.id=f.connected_account_id LEFT JOIN folders d ON d.id=f.folder_id
-		WHERE f.user_id=? AND f.status='active' AND (f.mime_type LIKE 'image/%' OR f.mime_type LIKE 'video/%')`
+	mediaFilter := "(f.mime_type LIKE 'image/%' OR f.mime_type LIKE 'video/%')"
+	filterType := r.URL.Query().Get("type")
+	if filterType == "video" {
+		mediaFilter = "f.mime_type LIKE 'video/%'"
+	} else if filterType == "image" {
+		mediaFilter = "f.mime_type LIKE 'image/%'"
+	}
+	baseQuery := ` FROM files f LEFT JOIN connected_accounts c ON c.id=f.connected_account_id LEFT JOIN folders d ON d.id=f.folder_id WHERE f.user_id=? AND f.status='active'`
 	args := []any{user.ID}
 	if accountID := r.URL.Query().Get("accountId"); accountID != "" {
-		query += ` AND f.connected_account_id=?`
+		baseQuery += ` AND f.connected_account_id=?`
 		args = append(args, accountID)
 	}
-	query += ` ORDER BY f.updated_at DESC LIMIT 500`
+	var images, videos int
+	if err := a.DB.QueryRow(`SELECT COALESCE(SUM(CASE WHEN f.mime_type LIKE 'image/%' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN f.mime_type LIKE 'video/%' THEN 1 ELSE 0 END),0)`+baseQuery, args...).Scan(&images, &videos); err != nil {
+		writeError(w, 500, "GALLERY_FAILED", "Unable to count gallery items.")
+		return
+	}
+	total := images + videos
+	if filterType == "video" {
+		total = videos
+	} else if filterType == "image" {
+		total = images
+	}
+	query := `SELECT f.id,f.name,f.mime_type,f.size_bytes,COALESCE(f.thumbnail_link,''),f.updated_at,c.id,c.email,COALESCE(f.folder_id,''),COALESCE(d.name,'')` + baseQuery + ` AND ` + mediaFilter + ` ORDER BY f.updated_at DESC LIMIT 500`
 	rows, err := a.DB.Query(query, args...)
 	if err != nil {
 		writeError(w, 500, "GALLERY_FAILED", "Unable to read gallery.")
@@ -1874,7 +1890,7 @@ func (a *App) listGallery(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, item)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "counts": map[string]int{"all": images + videos, "images": images, "videos": videos}})
 }
 
 const folderUploadMaxFiles = 1000
